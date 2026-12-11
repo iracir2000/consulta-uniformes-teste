@@ -32,7 +32,7 @@ h2{font-size:20px;margin:0 0 12px}.small{font-size:13px;color:#607371;line-heigh
 
 <section class="box hidden" id="adminBox">
 <div class="topbar"><div><h2>Importar Base de Dados</h2><div class="small" id="userInfo"></div></div><button class="secondary" id="logoutBtn">Sair</button></div>
-<p class="small">Selecione a planilha completa. Ambiente de TESTES. O sistema usará as abas <b>BASE DE DADOS</b> e <b>CADASTRO</b>. Nenhuma importação altera a base oficial.</p>
+<p class="small">Selecione a planilha completa. Ambiente de TESTES. O sistema usará as abas <b>BASE DE DADOS</b> <b>CADASTRO</b> e <b>REAPROVEITAMENTO DE UNIFORMES</b>. Nenhuma importação altera a base oficial.</p>
 <input id="file" type="file" accept=".xlsx,.xlsm,.xls">
 <button id="validateBtn" disabled>Validar planilha</button>
 <div id="fileMsg"></div>
@@ -62,7 +62,7 @@ const SUPABASE_URL="https://zmevkfzefhadclyrrdxm.supabase.co";
 const SUPABASE_KEY="sb_publishable_QIElPV1So45rJMUopN1Pdg_Nb8CY_m4";
 const client=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 const $=id=>document.getElementById(id);
-let preparedRows=null, preparedActive=null, selectedFile=null;
+let preparedRows=null, preparedActive=null, preparedReuse=null, selectedFile=null;
 
 function msg(el,text,type=""){const d=document.createElement("div");d.className="msg "+type;d.textContent=text;el.replaceChildren(d)}
 function clean(v){return v===undefined||v===null||v===""?null:v}
@@ -121,21 +121,25 @@ $("validateBtn").onclick=async()=>{
     for(const c of ["CRACHÁ","NOME","ÁREA","TURNO","GESTOR"])if(!Object.keys(active[0]).includes(c))throw Error("Coluna ausente no CADASTRO: "+c);
     const seen=new Set();
     preparedActive=active.map((r,i)=>{const cracha=Number(r["CRACHÁ"]),nome=String(r["NOME"]??"").trim();if(!Number.isSafeInteger(cracha)||cracha<=0||!nome||seen.has(cracha))throw Error("CADASTRO linha "+(i+2)+": crachá inválido, duplicado ou nome vazio.");seen.add(cracha);return {cracha,nome,area:String(r["ÁREA"]??""),turno:String(r["TURNO"]??""),gestor:String(r["GESTOR"]??"")};});
-    $("summary").textContent="Histórico: "+preparedRows.length.toLocaleString("pt-BR")+" registros | Cadastro: "+preparedActive.length.toLocaleString("pt-BR")+" funcionários | Sem crachás duplicados no cadastro.";
+    const reuseSheet=wb.Sheets["REAPROVEITAMENTO DE UNIFORMES"];if(!reuseSheet)throw Error("Aba REAPROVEITAMENTO DE UNIFORMES ausente.");
+    const reuseRows=XLSX.utils.sheet_to_json(reuseSheet,{defval:null,raw:true});if(!reuseRows.length)throw Error("Reaproveitamento vazio.");
+    const keys=["MÊS","CAMISAS DEVOLVIDAS","CAMISAS REAPROVEITADAS","CALÇAS DEVOLVIDAS","CALÇAS REAPROVEITADAS"],months=new Set();
+    preparedReuse=reuseRows.map((row,i)=>{const r=Object.fromEntries(Object.entries(row).map(([k,v])=>[k.trim().replace(/\s+/g," "),v]));if(keys.some(k=>!(k in r)))throw Error("Colunas de reaproveitamento ausentes.");const d=excelDate(r[keys[0]]),q=keys.slice(1).map(k=>r[k]===null||r[k]===""?NaN:Number(r[k]));if(!d||!Number.isFinite(Date.parse(d))||new Date(d).toISOString().slice(0,10)!==d||!d.endsWith("-01")||months.has(d)||q.some(n=>!Number.isSafeInteger(n)||n<0||n>2147483647)||q[1]>q[0]||q[3]>q[2])throw Error("Reaproveitamento linha "+(i+2)+": mês ou quantidades inválidos.");months.add(d);return {mes:d,camisas_devolvidas:q[0],camisas_reaproveitadas:q[1],calcas_devolvidas:q[2],calcas_reaproveitadas:q[3]};});
+    $("summary").textContent="Histórico: "+preparedRows.length.toLocaleString("pt-BR")+" registros | Cadastro: "+preparedActive.length.toLocaleString("pt-BR")+" funcionários | Reaproveitamento: "+preparedReuse.length+" meses | Sem crachás duplicados no cadastro.";
     $("importBtn").classList.remove("hidden");msg($("fileMsg"),"Tudo certo. Confira o resumo e, se estiver correto, confirme a importação.","ok");
   }catch(e){preparedRows=null;$("importBtn").classList.add("hidden");msg($("fileMsg"),e.message||"Erro ao validar a planilha.","error")}
   finally{$("validateBtn").disabled=false}
 };
 
 $("importBtn").onclick=async()=>{
- if(!preparedRows?.length||!preparedActive?.length)return;
+ if(!preparedRows?.length||!preparedActive?.length||!preparedReuse?.length)return;
  if(!confirm("Importar exclusivamente nas tabelas de TESTES?"))return;
  $("importBtn").disabled=true;$("validateBtn").disabled=true;$("file").disabled=true;$("logoutBtn").disabled=true;
  let batchId=null;
  try{
  const {data:admin,error:ae}=await client.rpc("is_admin");if(ae||admin!==true)throw Error("Acesso administrativo necessário.");
  const {data:batch,error:be}=await client.from("import_batches_test").insert({file_name:selectedFile.name,row_count:preparedRows.length,active_count:preparedActive.length,status:"pending"}).select("id").single();if(be)throw be;batchId=batch.id;
- for(const [table,rows] of [["uniform_movements_test",preparedRows],["funcionarios_ativos_test",preparedActive]]){
+ for(const [table,rows] of [["uniform_movements_test",preparedRows],["funcionarios_ativos_test",preparedActive],["uniform_reuse_test",preparedReuse]]){
  for(let i=0;i<rows.length;i+=500){const {error}=await client.from(table).insert(rows.slice(i,i+500).map(r=>({...r,import_batch_id:batchId})));if(error)throw error;$("progress").textContent=table+": "+Math.min(i+500,rows.length)+" / "+rows.length;}
  const {count,error}=await client.from(table).select("*",{count:"exact",head:true}).eq("import_batch_id",batchId);if(error||count!==rows.length)throw Error("Contagem não conferida: "+table);
  }
