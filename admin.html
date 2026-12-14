@@ -39,7 +39,7 @@ h2{font-size:20px;margin:0 0 12px}.small{font-size:13px;color:#607371;line-heigh
 <div id="summary"></div>
 <button id="importBtn" class="hidden">Confirmar e importar</button>
 <div id="progress"></div>
-<section class="summary" id="calendarAdmin">
+<section class="summary" id="managerAdmin"><h2>Gerenciamento de gestores — testes</h2><p class="small">Cadastre a conta confirmada no Supabase antes de liberar. Bloquear remove a autorização, não a conta.</p><label for="managerEmail">E-mail do gestor</label><input id="managerEmail" type="email" autocomplete="off"><button id="managerAllow">Liberar / reativar</button><button id="managerBlock" class="danger">Bloquear</button><button id="managerRefresh" class="secondary">Atualizar lista</button><p id="managerStatus" role="status" class="small"></p><div id="managerList"></div></section><section class="summary" id="calendarAdmin">
 <h2>📅 Gerenciar calendário de testes</h2>
 <p class="small">Selecione uma troca original. As observações serão públicas. Não inclua dados pessoais.</p>
 <label for="calOriginal">Data original</label><input type="date" id="calOriginal" min="2026-12-02" step="14" value="2026-12-02">
@@ -77,7 +77,7 @@ async function checkAdmin(){
   if(!session){$("loginBox").classList.remove("hidden");$("adminBox").classList.add("hidden");return}
   const {data,isError,error}=await client.rpc("is_admin");
   if(error||data!==true){await client.auth.signOut();msg($("loginMsg"),"Este usuário não possui acesso administrativo.","error");return}
-  $("loginBox").classList.add("hidden");$("adminBox").classList.remove("hidden");$("userInfo").textContent=session.user.email||"Usuário autenticado";window.loadCalendarAdmin?.();
+  $("loginBox").classList.add("hidden");$("adminBox").classList.remove("hidden");$("userInfo").textContent=session.user.email||"Usuário autenticado";window.loadCalendarAdmin?.();window.loadManagers?.();
 }
 $("loginBtn").onclick=async()=>{
   const email=$("email").value.trim(),password=$("password").value;
@@ -185,6 +185,26 @@ async function run(action){
 }
 el("calMove").onclick=()=>run("rescheduled");el("calCancel").onclick=()=>run("cancelled");el("calRestore").onclick=()=>run("restore");el("calRefresh").onclick=()=>run("refresh");
 window.loadCalendarAdmin=()=>run("refresh");
+})();
+(() => {
+const ids=["managerAllow","managerBlock","managerRefresh"];let busy=false;
+async function run(allow){
+if(busy)return;
+const email=$("managerEmail").value.trim();
+if(allow!==null&&(!$("managerEmail").checkValidity()||!email)){ $("managerStatus").textContent="Informe um e-mail válido.";return;}
+if(allow!==null&&!confirm((allow?"Liberar ":"Bloquear ")+email+" no ambiente de testes?"))return;
+busy=true;ids.forEach(id=>$(id).disabled=true);
+try{
+if(allow!==null){const {error}=await client.rpc("manage_report_access_test",{p_email:email,p_allow:allow});if(error)throw error;}
+const {data,error}=await client.rpc("list_report_access_test");if(error)throw error;
+$("managerList").replaceChildren();
+for(const row of data){const b=document.createElement("button");b.type="button";b.className="secondary";b.textContent=row.email;b.onclick=()=>$("managerEmail").value=row.email;$("managerList").append(b);}
+if(!data.length)$("managerList").textContent="Nenhum gestor autorizado.";
+$("managerStatus").textContent=allow===null?"Lista de gestores autorizados.":allow?"Acesso liberado.":"Acesso bloqueado.";
+}catch(e){$("managerStatus").textContent="Erro: "+(e.message||"Não foi possível concluir.");}
+finally{busy=false;ids.forEach(id=>$(id).disabled=false);}
+}
+$("managerAllow").onclick=()=>run(true);$("managerBlock").onclick=()=>run(false);$("managerRefresh").onclick=()=>run(null);window.loadManagers=()=>run(null);
 })();
 checkAdmin();
 </script>
